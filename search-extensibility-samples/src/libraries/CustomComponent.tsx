@@ -4,7 +4,7 @@ import { BaseWebComponent } from '@pnp/modern-search-extensibility';
 import { useTheme, Link } from '@fluentui/react';
 import DOMPurify from 'dompurify';
 import { SelectLanguage } from './SelectLanguage';
-import { Globals, Language } from './Globals';
+import { Events, Globals, Language } from './Globals';
 import './CustomComponent.scss'
 
 export interface ICustomComponentProps {
@@ -149,7 +149,12 @@ const JobCardComponent: React.FC<ICustomComponentProps> = (props) => {
     const hasSearchQuery = !!Globals.searchQuery && Globals.searchQuery.trim().length > 0;
     const showSearchTermFound = hasSearchQuery && title.matchCount + description.matchCount === 0;
 
-    const expired = !props.applicationDeadlineDate || new Date() >= props.applicationDeadlineDate;
+    const now = new Date();
+    const msUntilDeadline = props.applicationDeadlineDate.getTime() - now.getTime();
+    const msTwoDays = 48 * 60 * 60 * 1000;
+
+    const expired = !props.applicationDeadlineDate || now >= props.applicationDeadlineDate;
+    const expiringSoon = msUntilDeadline > 0 && msUntilDeadline <= msTwoDays;
 
     return (
         <Link
@@ -159,12 +164,17 @@ const JobCardComponent: React.FC<ICustomComponentProps> = (props) => {
             id={'jobView-' + jobId}
         >
             <div
-                className={expired ? 'jobcard expiredJobCard' : 'jobcard'}
+                className={(expired || expiringSoon) ? 'jobcard expiredJobCard' : 'jobcard'}
                 style={{ border: `1px solid ${theme.palette.themePrimary}` }}
             >
                 {expired &&
                     <div className='expiredBanner'>
                         <p role="status" aria-live="polite">{strings.jobExpired}</p>
+                    </div>
+                }
+                {expiringSoon &&
+                    <div className='expiringSoonBanner'>
+                        <p role="status" aria-live="polite">{strings.expiringSoon}</p>
                     </div>
                 }
                 <div className="card-content">
@@ -215,7 +225,23 @@ const JobCardComponent: React.FC<ICustomComponentProps> = (props) => {
 
 export class MyCustomComponentWebComponent extends BaseWebComponent {
 
+    private _languageChangeTimeout: ReturnType<typeof setTimeout> | undefined;
+
+    private _onLanguageChange(): void {
+        if (this._languageChangeTimeout)
+            clearTimeout(this._languageChangeTimeout);
+
+        this._languageChangeTimeout = setTimeout(() => {
+            this.render(this.getProps());
+        }, 50);
+    }
+
     public async connectedCallback() {
+        window.addEventListener(Events.LanguageChange, this._onLanguageChange);
+        this.render(this.getProps());
+    }
+
+    protected getProps(): ICustomComponentProps {
         const attr = (name: string): string | undefined => this.getAttribute(name) ?? undefined;
 
         const deadlineAttr = attr('application-deadline-date');
@@ -242,10 +268,15 @@ export class MyCustomComponentWebComponent extends BaseWebComponent {
             applyEmail: attr('apply-email')
         };
 
+        return props;
+    }
+
+    protected render(props: ICustomComponentProps): void {
         ReactDOM.render(<JobCardComponent {...props} />, this);
     }
 
     protected onDispose(): void {
+        window.removeEventListener(Events.LanguageChange, this._onLanguageChange);
         ReactDOM.unmountComponentAtNode(this);
     }
 }
